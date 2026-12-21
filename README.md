@@ -9,7 +9,7 @@ Run a local check with persistent history and optional Telegram notifications. W
 
 ## Run locally
 
-Use Python 3.14 or newer. From the project directory, create a virtual environment with Python 3.14 and install the dependencies (`pypdf`, `python-dotenv`, and `tzdata`):
+Install Python 3.14 or newer and Google Chrome. The monitor uses Playwright to open the embassy page and download its PDF in a temporary Chrome session. From the project directory, create a virtual environment and install the dependencies:
 
 ```sh
 python3.14 -m venv .venv
@@ -37,6 +37,8 @@ Exit code `0` means the list was successfully checked, including when no targets
 Console output includes your configured application numbers; keep it private. Run one instance at a time with the same state file.
 
 On Windows, use `python` to create the environment, `Copy-Item .env.example .env` in PowerShell to copy the example, and `.venv\Scripts\python.exe` instead of `.venv/bin/python` for installation, execution, and tests.
+
+When upgrading an existing installation, run `python -m pip install -r requirements.txt` in the virtual environment. Start the monitor with `python monitor.py`. URLs on `belgrad.diplo.de` use Chrome in headless mode. Other `PAGE_URL` hosts use direct HTTP requests.
 
 ## Optional Telegram notifications
 

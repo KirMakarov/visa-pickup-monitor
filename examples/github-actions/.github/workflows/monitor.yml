@@ -21,7 +21,7 @@ env:
 jobs:
   monitor:
     if: ${{ github.event.repository.private }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Check out current private configuration and state
@@ -44,6 +44,9 @@ jobs:
 
       - name: Install monitor dependencies
         run: python -m pip install --disable-pip-version-check -r monitor-code/requirements.txt
+
+      - name: Check Google Chrome
+        run: google-chrome --version
 
       - name: Check the pickup list
         id: check

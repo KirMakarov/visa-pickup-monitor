@@ -10,13 +10,12 @@ from visa_pickup_monitor.infrastructure import (
     TelegramConfig,
     belgrade_date,
     extract_entries,
-    fetch,
     load_broadcast,
     load_config,
     load_state,
     load_telegram,
+    open_pickup_source,
     read_settings,
-    resolve_pdf_url,
     save_state,
     send_telegram,
 )
@@ -29,19 +28,13 @@ def check_pdf(
     today: str,
     broadcast: bool = False,
 ) -> None:
-    page, effective_page_url = fetch(page_url, "the source page")
-    try:
-        html = page.decode("utf-8")
-    except UnicodeError as exc:
-        raise MonitorError("The source page is not valid UTF-8 text.") from exc
-    pdf_url = resolve_pdf_url(html, effective_page_url)
-    if (not broadcast or state.broadcast_baseline) and state.cache_applies(
-        pdf_url, today, targets
-    ):
-        print("PDF unchanged; already processed today.")
-        return
-
-    pdf, effective_pdf_url = fetch(pdf_url, "the pickup-list PDF")
+    with open_pickup_source(page_url) as (pdf_url, download):
+        if (not broadcast or state.broadcast_baseline) and state.cache_applies(
+            pdf_url, today, targets
+        ):
+            print("PDF unchanged; already processed today.")
+            return
+        pdf, effective_pdf_url = download()
     entries = extract_entries(pdf)
     numbers = {pair[:6] for pair in entries}
     if broadcast and (

@@ -314,6 +314,17 @@ class WorkflowTests(unittest.TestCase):
         self.assert_setting(checkout, "path", "monitor-code", indent=2)
         self.assert_setting(checkout, "persist-credentials", "false", indent=2)
 
+    def test_runner_checks_its_chrome_installation_before_monitoring(self):
+        content = WORKFLOW.read_text()
+        self.assert_setting(content, "runs-on", "ubuntu-24.04", indent=4)
+        self.assert_setting(
+            step_definition("Check Google Chrome"), "run", "google-chrome --version"
+        )
+        self.assertLess(
+            content.index("- name: Check Google Chrome"),
+            content.index(f"- name: {CHECK}"),
+        )
+
     def test_health_signals_final_outcome_and_rejects_failed_transport(self):
         cases = (
             ("success", "OK", "200", "0", "https://health.example/synthetic-secret"),
