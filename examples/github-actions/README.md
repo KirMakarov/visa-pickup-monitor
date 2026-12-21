@@ -43,11 +43,15 @@ All monitor execution happens from the private repository's root directory. The 
 
 Both scheduled and manual runs share one concurrency group. Each run checks out the current default branch after it starts, so it reads the latest committed state. State is committed after either a successful or failed monitor check, only when it changed. A failed check still fails the workflow. A failure to push state also fails the workflow. The bot stages only `data/state.json`; it does not commit configuration changes or public source code.
 
+The workflow uses the Google Chrome installation on the GitHub-hosted `ubuntu-24.04` runner. It prints the installed Chrome version before running the monitor. The monitor opens the embassy page and its PDF in one temporary Chrome session.
+
 The built-in `GITHUB_TOKEN` receives `contents: write` permission for this repository, allowing state commits without a personal access token. Repository rules must allow the bot to write directly to the default branch. If another writer changes the branch during a run, a rejected push fails the run; automatic conflict resolution is not attempted. Avoid editing runner configuration while a workflow run is active.
 
 By default, local and hosted monitoring start with separate history. To continue your existing local history, copy your local `data/state.json` into this private repository and commit it **before the first hosted run**. This prevents notifications already sent locally from being sent again. Keep local and hosted monitoring from running concurrently for the same targets if you want one notification history.
 
 To update the monitor, test and publish the public code first. Then change `MONITOR_REF` to the selected full commit SHA in the private workflow, commit it yourself, and perform a manual run. Updating the public default branch alone does not update the running monitor.
+
+For the first upgrade to Chrome-based monitoring, copy the updated workflow and set its new `MONITOR_REF` in the same runner update.
 
 ### Copy template updates with the helper
 
@@ -73,7 +77,35 @@ helper requires the root of an existing checkout and refuses symlinked update
 paths. It does not commit, push, or start a workflow.
 
 Run the helper while the private workflow is idle. Review and commit the updates
-yourself, push them, then perform a manual smoke run before scheduled acceptance.
+yourself, push them, then [verify the pip cache](#verify-the-pip-cache) before
+scheduled acceptance. If you are only updating the workflow, pass the existing
+published `MONITOR_REF` to the helper.
+
+### Verify the pip cache
+
+Manual and scheduled runs on the default branch share the pip download cache.
+`Set up Python` uses the contents of `monitor-code/requirements.txt` from the
+pinned checkout as part of the cache key. Changing the requirements changes the
+key. Each run installs dependencies from that file, using cached downloads
+when available. A run with an empty or evicted cache downloads the packages
+and can save them after the job succeeds.
+
+1. Start an ordinary manual run from the default branch with `scheduled`
+   unchecked. Verify that the run succeeds. With an empty cache, look for the
+   miss in **Set up Python** and the saved key in **Post Set up Python**.
+   If setup restores an older key and the post step saves a new one, that
+   also confirms a miss for the new key. If the exact key already exists,
+   check for a miss on the next ordinary run that saves a new key.
+2. Repeat the run that saved the key, using the same branch, `MONITOR_REF`,
+   and requirements. In **Set up Python**, confirm that it restored the
+   saved key. Make sure **Install monitor dependencies** ran and
+   **Check the pickup list** succeeded.
+3. To measure the effect, add the durations of **Set up Python** and
+   **Install monitor dependencies**. Compare runs from before the update
+   with runs that restored the cache for the same set of dependencies.
+   Record the initial cache save time separately.
+
+See the [setup-python cache documentation](https://github.com/actions/setup-python#caching-packages-dependencies).
 
 ## Configure cron-job.org dispatch
 

@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import unittest
+from base64 import b64encode
 from contextlib import redirect_stderr, redirect_stdout
 from email.message import Message
 from io import StringIO
@@ -36,9 +37,10 @@ class ScriptTests(unittest.TestCase):
         requests=None,
         expected_requests=None,
         sleeps=None,
+        page_url="https://embassy.example/start",
     ):
         stdout, stderr = StringIO(), StringIO()
-        settings = {"PAGE_URL": "https://embassy.example/start", "NUMBERS": numbers}
+        settings = {"PAGE_URL": page_url, "NUMBERS": numbers}
         if telegram:
             settings.update(TELEGRAM_BOT_TOKEN=bot_token, TELEGRAM_CHAT_ID=chat_id)
         if broadcast is not None:
@@ -117,10 +119,13 @@ class ScriptTests(unittest.TestCase):
         )
         message = json.loads(requests[-1].data)
         self.assertEqual(message["chat_id"], "@news")
-        self.assertIn("02.01.2027 08:00-09:00", message["text"])
-        self.assertIn("02.01.2027 10:00-11:00", message["text"])
-        self.assertNotIn("01.01.2027", message["text"])
-        self.assertIn("new.pdf", message["text"])
+        self.assertEqual(
+            message["text"],
+            "New pickup dates:\n"
+            "123456 | 02.01.2027 08:00-09:00\n"
+            "123456 | 02.01.2027 10:00-11:00\n"
+            "PDF: https://embassy.example/service/new.pdf",
+        )
         self.assertEqual(
             self.run_script(
                 [self.responses(later, "new.pdf")[0]], numbers="", broadcast="@news"
@@ -163,10 +168,13 @@ class ScriptTests(unittest.TestCase):
         with (
             patch(
                 "visa_pickup_monitor.monitoring.read_settings",
-                return_value={"NUMBERS": "123456"},
+                return_value={
+                    "NUMBERS": "123456",
+                    "PAGE_URL": "https://embassy.example/start",
+                },
             ),
             patch(
-                "visa_pickup_monitor.monitoring.fetch",
+                "visa_pickup_monitor.infrastructure.fetch",
                 side_effect=monitor.MonitorError("offline"),
             ),
         ):
@@ -401,6 +409,46 @@ class ScriptTests(unittest.TestCase):
         self.assertIn("123456: not found in pickup list", stdout)
         self.assertIn("000123: not found in pickup list", stdout)
         self.assertEqual(stderr, "")
+
+    def test_embassy_source_uses_chrome_and_retries_a_temporary_pdf_error(self):
+        pdf_url = "https://belgrad.diplo.de/rs-sr/service/current.pdf"
+        pdf = make_pdf("123456 01.01.2020 08:00-10:00")
+        with patch("playwright.sync_api.sync_playwright") as start_playwright:
+            driver = start_playwright.return_value.__enter__.return_value
+            browser = driver.chromium.launch.return_value.__enter__.return_value
+            page = browser.new_page.return_value
+            document = page.expect_response.return_value.__enter__.return_value
+            document.value.body.return_value = b'<a href="current.pdf">Abholliste</a>'
+            document.value.url = monitor.DEFAULT_PAGE_URL
+            page.evaluate.side_effect = [
+                {"status": 503, "body": None},
+                {"status": 200, "url": pdf_url, "body": b64encode(pdf).decode("ascii")},
+            ]
+
+            sleeps = []
+            result, stdout, stderr = self.run_script(
+                [],
+                page_url=monitor.DEFAULT_PAGE_URL,
+                expected_requests=[],
+                sleeps=sleeps,
+            )
+            self.assertEqual(result, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("123456: found in pickup list", stdout)
+            self.assertEqual(monitor.load_state(self.state_path).last_pdf_url, pdf_url)
+            self.assertEqual(sleeps, [1])
+            page.goto.assert_called_once_with(
+                monitor.DEFAULT_PAGE_URL, wait_until="commit"
+            )
+
+            result, stdout, stderr = self.run_script(
+                [], page_url=monitor.DEFAULT_PAGE_URL, expected_requests=[]
+            )
+            self.assertEqual(result, 0)
+            self.assertEqual(stderr, "")
+            self.assertIn("PDF unchanged; already processed today.", stdout)
+            self.assertEqual(page.evaluate.call_count, 2)
+            self.assertEqual(page.evaluate.call_args.args[1], pdf_url)
 
     def test_monitor_cli_help_unknown_argument_and_configuration_errors(self):
         with TemporaryDirectory() as directory:
@@ -640,6 +688,29 @@ class ScriptTests(unittest.TestCase):
                 self.assertEqual(stdout, "")
                 self.assertIn("Error: Could not download the source page", stderr)
                 self.assertNotIn("Traceback", stderr)
+
+    def test_http_400_identifies_enodia_only_after_redirect_to_the_challenge(self):
+        source_url = "https://embassy.example/start"
+        challenge_url = "https://embassy.example/.enodia/challenge?redirect=%2Fstart"
+        generic_error = "Error: Could not download the source page (HTTP 400)."
+        for response_url, expected in (
+            (source_url, generic_error),
+            (
+                challenge_url,
+                f"{generic_error} The site requires Enodia browser verification.",
+            ),
+        ):
+            with self.subTest(response_url=response_url):
+                result, stdout, stderr = self.run_script(
+                    [HTTPError(response_url, 400, "Bad Request", Message(), None)],
+                    expected_requests=[source_url],
+                )
+                self.assertEqual(result, 1)
+                self.assertEqual(stdout, "")
+                self.assertEqual(stderr, f"{expected}\n")
+                self.assertIsNone(
+                    monitor.load_state(self.state_path).last_processed_date
+                )
 
     def test_unrecognized_pdf_returns_error_without_false_absence_results(self):
         result, stdout, stderr = self.run_script(

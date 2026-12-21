@@ -3,7 +3,9 @@
 import json
 import os
 import re
-from contextlib import suppress
+from base64 import b64decode
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from html.parser import HTMLParser
@@ -299,9 +301,10 @@ def request_once(request: Request, action: str) -> tuple[bytes, str]:
         with exc:
             with suppress(OSError, HTTPException):
                 body = exc.read()
-        raise MonitorError(
-            f"Could not {action} (HTTP {exc.code}).", retry_delay(exc.code, body)
-        ) from exc
+        message = f"Could not {action} (HTTP {exc.code})."
+        if exc.code == 400 and urlsplit(exc.geturl()).path == "/.enodia/challenge":
+            message += " The site requires Enodia browser verification."
+        raise MonitorError(message, retry_delay(exc.code, body)) from exc
     except (URLError, OSError, HTTPException, ValueError) as exc:
         raise MonitorError(
             f"Could not {action}; check the connection and URL.", 1
@@ -311,6 +314,86 @@ def request_once(request: Request, action: str) -> tuple[bytes, str]:
 def fetch(url: str, label: str) -> tuple[bytes, str]:
     request = Request(url, headers={"User-Agent": "visa-pickup-monitor/0.1"})
     return retry(lambda: request_once(request, f"download {label}"))
+
+
+def _resolve_source_response(body: bytes, page_url: str) -> str:
+    try:
+        html = body.decode("utf-8")
+    except UnicodeError as exc:
+        raise MonitorError("The source page is not valid UTF-8 text.") from exc
+    return resolve_pdf_url(html, page_url)
+
+
+@contextmanager
+def open_pickup_source(
+    page_url: str,
+) -> Iterator[tuple[str, Callable[[], tuple[bytes, str]]]]:
+    if urlsplit(page_url).hostname != urlsplit(DEFAULT_PAGE_URL).hostname:
+        body, effective_url = fetch(page_url, "the source page")
+        pdf_url = _resolve_source_response(body, effective_url)
+        yield pdf_url, lambda: fetch(pdf_url, "the pickup-list PDF")
+        return
+
+    try:
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise MonitorError(
+            "The embassy source requires Playwright. Install requirements.txt."
+        ) from exc
+
+    try:
+        with (
+            sync_playwright() as playwright,
+            playwright.chromium.launch(
+                channel="chrome", chromium_sandbox=True
+            ) as browser,
+        ):
+            page = browser.new_page()
+            page.set_default_timeout(30_000)
+            with page.expect_response(
+                lambda response: response.ok
+                and response.request.is_navigation_request()
+                and response.frame == page.main_frame
+            ) as document:
+                page.goto(page_url, wait_until="commit")
+            response = document.value
+            pdf_url = _resolve_source_response(response.body(), response.url)
+
+            def download_pdf() -> tuple[bytes, str]:
+                page.wait_for_url(
+                    lambda url: url == response.url, wait_until="domcontentloaded"
+                )
+                result = page.evaluate(
+                    """async url => {
+                        const response = await fetch(url, {
+                            signal: AbortSignal.timeout(30000),
+                        });
+                        return {
+                            status: response.status,
+                            url: response.url,
+                            body: response.ok ? (await response.bytes()).toBase64() : null,
+                        };
+                    }""",
+                    pdf_url,
+                )
+                if result["body"] is None:
+                    status = int(result["status"])
+                    raise MonitorError(
+                        f"Could not download the pickup-list PDF (HTTP {status}).",
+                        retry_delay(status),
+                    )
+                return b64decode(result["body"]), str(result["url"])
+
+            yield pdf_url, lambda: retry(download_pdf)
+    except PlaywrightTimeoutError as exc:
+        raise MonitorError("Timed out loading the pickup list in Chrome.") from exc
+    except PlaywrightError as exc:
+        raise MonitorError(
+            "Could not load the pickup list in Chrome. "
+            "Check that Google Chrome is installed and the source page opens."
+        ) from exc
 
 
 def send_telegram(config: TelegramConfig, text: str) -> None:

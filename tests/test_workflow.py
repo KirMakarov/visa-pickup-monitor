@@ -314,6 +314,47 @@ class WorkflowTests(unittest.TestCase):
         self.assert_setting(checkout, "path", "monitor-code", indent=2)
         self.assert_setting(checkout, "persist-credentials", "false", indent=2)
 
+    def test_runner_caches_and_installs_dependencies_from_pinned_monitor(self):
+        workflow = WORKFLOW.read_text()
+        manifest = "monitor-code/requirements.txt"
+        setup = "Set up Python"
+        install = "Install monitor dependencies"
+        setup_definition = step_definition(setup)
+        self.assertRegex(setup_definition, r"(?m)^uses: actions/setup-python@\S+$")
+        self.assert_setting(setup_definition, "cache", "pip", indent=2)
+        self.assert_setting(
+            setup_definition, "cache-dependency-path", manifest, indent=2
+        )
+
+        install_definition = step_definition(install)
+        self.assert_setting(
+            install_definition,
+            "run",
+            f"python -m pip install --disable-pip-version-check -r {manifest}",
+        )
+        self.assertNotRegex(install_definition, r"(?m)^if:")
+
+        steps = (
+            "Check out pinned public monitor code",
+            setup,
+            install,
+            "Check Google Chrome",
+            CHECK,
+        )
+        positions = [workflow.index(f"- name: {name}\n") for name in steps]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_runner_checks_its_chrome_installation_before_monitoring(self):
+        content = WORKFLOW.read_text()
+        self.assert_setting(content, "runs-on", "ubuntu-24.04", indent=4)
+        self.assert_setting(
+            step_definition("Check Google Chrome"), "run", "google-chrome --version"
+        )
+        self.assertLess(
+            content.index("- name: Check Google Chrome"),
+            content.index(f"- name: {CHECK}"),
+        )
+
     def test_health_signals_final_outcome_and_rejects_failed_transport(self):
         cases = (
             ("success", "OK", "200", "0", "https://health.example/synthetic-secret"),
