@@ -92,12 +92,13 @@ and can save them after the job succeeds.
 
 1. Start an ordinary manual run from the default branch with `scheduled`
    unchecked. Verify that the run succeeds. With an empty cache, look for the
-   miss in **Set up Python** and the saved key in **Post Set up Python**. If the
-   exact key already exists, verify the miss and save on the next ordinary
-   run with a new key.
-2. Run again on the same branch with the same `MONITOR_REF` and requirements.
-   In **Set up Python**, confirm that the exact key from the first run was
-   restored. Make sure **Install monitor dependencies** ran and
+   miss in **Set up Python** and the saved key in **Post Set up Python**.
+   If setup restores an older key and the post step saves a new one, that
+   also confirms a miss for the new key. If the exact key already exists,
+   check for a miss on the next ordinary run that saves a new key.
+2. Repeat the run that saved the key, using the same branch, `MONITOR_REF`,
+   and requirements. In **Set up Python**, confirm that it restored the
+   saved key. Make sure **Install monitor dependencies** ran and
    **Check the pickup list** succeeded.
 3. To measure the effect, add the durations of **Set up Python** and
    **Install monitor dependencies**. Compare runs from before the update
