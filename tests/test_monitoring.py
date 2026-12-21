@@ -119,10 +119,13 @@ class ScriptTests(unittest.TestCase):
         )
         message = json.loads(requests[-1].data)
         self.assertEqual(message["chat_id"], "@news")
-        self.assertIn("02.01.2027 08:00-09:00", message["text"])
-        self.assertIn("02.01.2027 10:00-11:00", message["text"])
-        self.assertNotIn("01.01.2027", message["text"])
-        self.assertIn("new.pdf", message["text"])
+        self.assertEqual(
+            message["text"],
+            "New pickup dates:\n"
+            "123456 | 02.01.2027 08:00-09:00\n"
+            "123456 | 02.01.2027 10:00-11:00\n"
+            "PDF: https://embassy.example/service/new.pdf",
+        )
         self.assertEqual(
             self.run_script(
                 [self.responses(later, "new.pdf")[0]], numbers="", broadcast="@news"

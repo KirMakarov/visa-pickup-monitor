@@ -72,8 +72,9 @@ def broadcast_messages(entries: dict[str, list[str]], pdf_url: str) -> list[str]
     messages: list[str] = []
     current = header
     for pair, intervals in entries.items():
+        number, pickup_date = pair.split(" ", maxsplit=1)
         for interval in intervals:
-            line = f"{pair} {interval}\n"
+            line = f"{number} | {pickup_date} {interval}\n"
             if len(current) + len(line) + len(footer) > 4096:
                 if current == header:
                     raise MonitorError("PDF URL is too long for a Telegram message.")
