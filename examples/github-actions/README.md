@@ -77,7 +77,34 @@ helper requires the root of an existing checkout and refuses symlinked update
 paths. It does not commit, push, or start a workflow.
 
 Run the helper while the private workflow is idle. Review and commit the updates
-yourself, push them, then perform a manual smoke run before scheduled acceptance.
+yourself, push them, then [verify the pip cache](#verify-the-pip-cache) before
+scheduled acceptance. If you are only updating the workflow, pass the existing
+published `MONITOR_REF` to the helper.
+
+### Verify the pip cache
+
+Manual and scheduled runs on the default branch share the pip download cache.
+`Set up Python` uses the contents of `monitor-code/requirements.txt` from the
+pinned checkout as part of the cache key. Changing the requirements changes the
+key. Each run installs dependencies from that file, using cached downloads
+when available. A run with an empty or evicted cache downloads the packages
+and can save them after the job succeeds.
+
+1. Start an ordinary manual run from the default branch with `scheduled`
+   unchecked. Verify that the run succeeds. With an empty cache, look for the
+   miss in **Set up Python** and the saved key in **Post Set up Python**. If the
+   exact key already exists, verify the miss and save on the next ordinary
+   run with a new key.
+2. Run again on the same branch with the same `MONITOR_REF` and requirements.
+   In **Set up Python**, confirm that the exact key from the first run was
+   restored. Make sure **Install monitor dependencies** ran and
+   **Check the pickup list** succeeded.
+3. To measure the effect, add the durations of **Set up Python** and
+   **Install monitor dependencies**. Compare runs from before the update
+   with runs that restored the cache for the same set of dependencies.
+   Record the initial cache save time separately.
+
+See the [setup-python cache documentation](https://github.com/actions/setup-python#caching-packages-dependencies).
 
 ## Configure cron-job.org dispatch
 
